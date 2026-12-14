@@ -172,9 +172,10 @@ pub fn reconstruct_regions(
                 region.into_iter().partition(|&i| i < split);
 
             let glyphs: Vec<Placed> = glyph_ids.iter().map(|&i| placed[i].clone()).collect();
+            let block = block_direction(&glyphs, fonts);
             let lines: Vec<TextLine> = group_into_lines(&glyphs)
                 .into_iter()
-                .filter_map(|line| build_line(&line, fonts))
+                .filter_map(|line| build_line(&line, fonts, block))
                 .collect();
 
             let extras: Vec<usize> = extra_ids.iter().map(|&i| i - split).collect();
@@ -214,9 +215,10 @@ pub fn text_within(page: &PageGlyphs, fonts: &FontMap, bbox: Rect) -> String {
         cx >= bbox.x0 && cx <= bbox.x1 && cy >= bbox.y0 && cy <= bbox.y1
     });
 
+    let block = block_direction(&placed, fonts);
     let lines: Vec<TextLine> = group_into_lines(&placed)
         .into_iter()
-        .filter_map(|line| build_line(&line, fonts))
+        .filter_map(|line| build_line(&line, fonts, block))
         .collect();
 
     // A cell's own line breaks are the column's width talking, not the
@@ -252,9 +254,10 @@ fn regions_from_structure(placed: &[Placed], fonts: &FontMap, order: &ReadingOrd
                 .flat_map(|&(start, end)| (start..end).filter_map(|i| placed.get(i).cloned()))
                 .collect();
 
+            let block = block_direction(&glyphs, fonts);
             let lines: Vec<TextLine> = group_into_lines(&glyphs)
                 .into_iter()
-                .filter_map(|line| build_line(&line, fonts))
+                .filter_map(|line| build_line(&line, fonts, block))
                 .collect();
 
             if lines.is_empty() {
@@ -483,6 +486,22 @@ fn page_direction(placed: &[Placed], fonts: &FontMap) -> Direction {
     Direction::Ltr
 }
 
+/// The direction a block of glyphs leans, from all of its letters together.
+///
+/// A single line can be too short to judge — the last line of an English
+/// paragraph may hold more Arabic letters than Latin ones — so each line is
+/// judged against the block it sits in. See [`bidi::line_direction`].
+fn block_direction(placed: &[Placed], fonts: &FontMap) -> Direction {
+    let text: String = placed
+        .iter()
+        .filter_map(|item| match &item.actual {
+            Some(text) => Some(text.clone()),
+            None => fonts.decode(&item.glyph.style.font, item.glyph.code),
+        })
+        .collect();
+    bidi::detect_direction(&text)
+}
+
 /// Attach `/ActualText` overrides to the glyphs they cover.
 ///
 /// The whole span's text goes on its first glyph and the rest are blanked, so
@@ -675,7 +694,10 @@ fn group_into_lines(glyphs: &[Placed]) -> Vec<Vec<Placed>> {
 ///
 /// Returns `None` for a line that produced no text at all, so blank lines do
 /// not clutter the output.
-fn build_line(placed: &[Placed], fonts: &FontMap) -> Option<TextLine> {
+///
+/// `block` is the direction of the region the line belongs to; it decides any
+/// line whose own letters are too evenly split to say.
+fn build_line(placed: &[Placed], fonts: &FontMap, block: Direction) -> Option<TextLine> {
     let first = placed.first()?;
 
     // Left to right, which is the order the glyphs were painted in — the
@@ -719,11 +741,12 @@ fn build_line(placed: &[Placed], fonts: &FontMap) -> Option<TextLine> {
         })
         .collect();
 
-    let direction = bidi::detect_direction(
+    let direction = bidi::line_direction(
         &decoded
             .iter()
             .filter_map(|(_, p, _)| p.as_ref().map(piece_str))
             .collect::<String>(),
+        block,
     );
 
     // Does the producer paint its own spaces on this line?
