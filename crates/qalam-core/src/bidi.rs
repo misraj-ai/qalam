@@ -63,19 +63,64 @@ impl Direction {
     }
 }
 
-/// Guess a line's base direction from the characters in it.
+/// How many times more Latin letters than Arabic ones it takes to call text
+/// LTR, and the margin either script needs for a line to overrule its block.
 ///
-/// The rule is deliberately blunt: **any** strong RTL character makes the line
-/// RTL. UAX #9's own rule (P2/P3) uses the *first* strong character, but that
-/// misfires constantly on extracted PDF text, where a line of Arabic often
-/// begins with a bullet, a digit, or a Latin acronym. For a document that is
-/// Arabic throughout, "contains Arabic ⇒ RTL" is both simpler and more often
-/// right.
+/// Leaning towards RTL is deliberate. An Arabic line carrying a URL, an email
+/// address or a product name can hold nearly as many Latin letters as Arabic
+/// ones, and those lines are far more common in this project's documents than
+/// English lines quoting an Arabic word.
+const DOMINANCE: usize = 2;
+
+/// Strong letters in `text`: `(rtl, ltr)`.
+///
+/// Digits, punctuation and spaces are weak or neutral in UAX #9 and count for
+/// neither side, which is what stops a leading `1.` or bullet from deciding a
+/// line (the reason UAX #9's own first-strong rule, P2/P3, is not used here).
+pub fn strong_counts(text: &str) -> (usize, usize) {
+    text.chars().fold((0, 0), |(rtl, ltr), c| {
+        if is_rtl_char(c) {
+            (rtl + 1, ltr)
+        } else if c.is_alphabetic() {
+            (rtl, ltr + 1)
+        } else {
+            (rtl, ltr)
+        }
+    })
+}
+
+/// Guess the base direction of a stretch of text — a line or a whole block —
+/// from the letters in it, leaning RTL.
+///
+/// Text is LTR only when its Latin letters outnumber its Arabic ones
+/// [`DOMINANCE`] times over. The rule used to be "any Arabic letter ⇒ RTL",
+/// which reversed every English sentence that quoted an Arabic word:
+/// `The Arabic word كتاب means book` came out word-reversed.
 pub fn detect_direction(text: &str) -> Direction {
-    if text.chars().any(is_rtl_char) {
+    let (rtl, ltr) = strong_counts(text);
+    if rtl == 0 || ltr > DOMINANCE * rtl {
+        Direction::Ltr
+    } else {
+        Direction::Rtl
+    }
+}
+
+/// Decide one line's direction, given the direction of the block around it.
+///
+/// A line whose letters are clearly one script takes that script's direction.
+/// A line near a tie defers to its block. That is the case of an English
+/// paragraph whose last line is `.مكتبة قطر الوطنية Arabic name is`: more
+/// Arabic than Latin letters by count, yet plainly a line of English prose.
+pub fn line_direction(text: &str, block: Direction) -> Direction {
+    let (rtl, ltr) = strong_counts(text);
+    if rtl == 0 && ltr == 0 {
+        block
+    } else if rtl == 0 || ltr > DOMINANCE * rtl {
+        Direction::Ltr
+    } else if ltr == 0 || rtl > DOMINANCE * ltr {
         Direction::Rtl
     } else {
-        Direction::Ltr
+        block
     }
 }
 
@@ -167,10 +212,56 @@ mod tests {
     }
 
     #[test]
-    fn a_line_that_merely_contains_arabic_is_rtl() {
-        // Our blunt rule: a leading digit or bullet must not flip the line to
-        // LTR, which UAX #9's own first-strong-character rule would do.
+    fn a_leading_digit_or_bullet_does_not_make_arabic_ltr() {
+        // UAX #9's first-strong-character rule would misfire here; digits and
+        // punctuation count for neither side in ours.
         assert_eq!(detect_direction("1. \u{0627}\u{0628}"), Direction::Rtl);
+        assert_eq!(
+            detect_direction("\u{2022} \u{0627}\u{0628}"),
+            Direction::Rtl
+        );
+    }
+
+    #[test]
+    fn an_english_sentence_quoting_arabic_is_ltr() {
+        // Regression: any Arabic letter used to make the whole line RTL,
+        // reversing the English words around it.
+        let line = "The Arabic word \u{0643}\u{062A}\u{0627}\u{0628} means book, and its plural";
+        assert_eq!(detect_direction(line), Direction::Ltr);
+        assert_eq!(line_direction(line, Direction::Rtl), Direction::Ltr);
+    }
+
+    #[test]
+    fn arabic_with_a_latin_name_stays_rtl() {
+        // يعمل البرنامج على Windows 11
+        let line = "\u{064A}\u{0639}\u{0645}\u{0644} \u{0627}\u{0644}\u{0628}\u{0631}\u{0646}\u{0627}\u{0645}\u{062C} \u{0639}\u{0644}\u{0649} Windows 11";
+        assert_eq!(detect_direction(line), Direction::Rtl);
+        assert_eq!(line_direction(line, Direction::Ltr), Direction::Rtl);
+    }
+
+    #[test]
+    fn arabic_with_a_long_url_leans_rtl() {
+        // من الرابط https://data.example.qa بصيغة PDF — close to a tie by
+        // count, and an Arabic line.
+        let line = "\u{0645}\u{0646} \u{0627}\u{0644}\u{0631}\u{0627}\u{0628}\u{0637} \
+                    https://data.example.qa \u{0628}\u{0635}\u{064A}\u{063A}\u{0629} PDF";
+        assert_eq!(detect_direction(line), Direction::Rtl);
+    }
+
+    #[test]
+    fn a_near_tie_defers_to_its_block() {
+        // مكتبة قطر الوطنية Arabic name is — the last line of an English
+        // paragraph. Neither script dominates, so the block decides.
+        let line = "\u{0645}\u{0643}\u{062A}\u{0628}\u{0629} \u{0642}\u{0637}\u{0631} \
+                    \u{0627}\u{0644}\u{0648}\u{0637}\u{0646}\u{064A}\u{0629} Arabic name is";
+        assert_eq!(line_direction(line, Direction::Ltr), Direction::Ltr);
+        assert_eq!(line_direction(line, Direction::Rtl), Direction::Rtl);
+    }
+
+    #[test]
+    fn a_line_with_no_letters_takes_its_block_direction() {
+        assert_eq!(line_direction("2,450 - 7", Direction::Rtl), Direction::Rtl);
+        assert_eq!(line_direction("2,450 - 7", Direction::Ltr), Direction::Ltr);
     }
 
     #[test]
