@@ -19,3 +19,6 @@ pyo3 = "0.29"
 # decoder is needed and the default feature set (every format under the sun)
 # would be a large build for nothing.
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Pure-Rust PDF rasterizer, used only to turn a page into pixels (for OCR or a
+# preview). Extraction never goes through it.
+hayro = "0.10"

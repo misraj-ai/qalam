@@ -18,3 +18,8 @@ __pycache__/
 # Built Python wheels / sdists
 /dist/
 /paper/
+/testing/
+
+# The extension `maturin develop` copies into the Python package
+crates/qalam-py/python/qalam/*.so
+crates/qalam-py/python/qalam/*.pyd

@@ -21,13 +21,13 @@
 
 use crate::arabic::TextLine;
 use crate::blocks::{self, Block};
+use crate::content::interpret_with_forms;
 use crate::detect::{self, PageReport, Recoverability};
 use crate::font::FontMap;
 use crate::images::{self, PlacedImage};
 use crate::parser::Pdf;
 use crate::structure::ReadingOrder;
 use crate::types::Rotation;
-use crate::content::interpret_with_forms;
 use crate::Result;
 
 /// A fully extracted document.
@@ -40,6 +40,21 @@ use crate::Result;
 #[derive(Debug, Clone)]
 pub struct Document {
     pages: Vec<Page>,
+    source: Source,
+}
+
+/// The file's bytes, as read when the document was opened.
+///
+/// Kept so a page can be rendered later from exactly what was extracted, even
+/// if the file on disk has since changed. Shared, so cloning a [`Document`]
+/// does not copy the PDF.
+#[derive(Clone)]
+struct Source(std::sync::Arc<Vec<u8>>);
+
+impl std::fmt::Debug for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Source({} bytes)", self.0.len())
+    }
 }
 
 /// One extracted page.
@@ -128,7 +143,12 @@ impl Page {
 impl Document {
     /// Open a PDF and extract every page.
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Self> {
-        let pdf = Pdf::open(path)?;
+        let path = path.as_ref();
+        let bytes = std::fs::read(path).map_err(|source| crate::Error::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let pdf = Pdf::from_bytes(&bytes)?;
 
         // Read the page summaries once. `Pdf::pages` walks the object graph, so
         // calling it per page would make the whole run quadratic. The structure
@@ -179,8 +199,13 @@ impl Document {
             // One pass produces both views, so they cannot disagree: `blocks`
             // is the structured model, `lines` the flat one. Reconstructing the
             // page twice would cost twice as much and let the two drift apart.
-            let (blocks, lines) =
-                blocks::assemble(&page_glyphs, &fonts, &images, info.media_box, order.as_ref());
+            let (blocks, lines) = blocks::assemble(
+                &page_glyphs,
+                &fonts,
+                &images,
+                info.media_box,
+                order.as_ref(),
+            );
 
             // L4 last: it judges what every layer below it produced.
             let report = detect::assess(
@@ -205,10 +230,26 @@ impl Document {
             });
         }
 
-        Ok(Self { pages })
+        Ok(Self {
+            pages,
+            source: Source(std::sync::Arc::new(bytes)),
+        })
     }
 
-    /// The path supplied when this document was opened.
+    /// Draw one page as a PNG at `dpi` dots per inch.
+    ///
+    /// The way to hand a [`Page::needs_ocr`] page to an OCR engine: the picture
+    /// is what a viewer shows, whatever is wrong with the text layer.
+    #[cfg(feature = "render")]
+    pub fn render_page(&self, number: u32, dpi: f32) -> Result<crate::render::RenderedPage> {
+        crate::render::render_page(self.source.0.clone(), number, dpi)
+    }
+
+    /// The PDF's bytes, as read when the document was opened.
+    pub fn source_bytes(&self) -> std::sync::Arc<Vec<u8>> {
+        self.source.0.clone()
+    }
+
     /// Every page, in document order.
     pub fn pages(&self) -> &[Page] {
         &self.pages
@@ -423,6 +464,38 @@ mod tests {
         // And the mean confidence reflects the four scanned pages rather than
         // rounding up to a perfect score.
         assert!(doc.confidence() > 0.85 && doc.confidence() < 1.0);
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn a_scanned_page_renders_to_a_png_of_the_right_size() {
+        let Some(doc) = fixture() else { return };
+        let page = doc.page(2).unwrap();
+        let rendered = doc.render_page(2, 144.0).expect("page 2 should render");
+
+        assert_eq!(&rendered.png[..4], &[0x89, b'P', b'N', b'G']);
+        // 144 dpi is twice PDF's 72 points per inch. hayro truncates the
+        // scaled size, so allow a pixel either way.
+        assert!((rendered.width as f64 - page.width * 2.0).abs() <= 1.0);
+        assert!((rendered.height as f64 - page.height * 2.0).abs() <= 1.0);
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn rendering_a_missing_page_says_which() {
+        let Some(doc) = fixture() else { return };
+        assert!(matches!(
+            doc.render_page(999, 72.0),
+            Err(crate::Error::PageNotFound(999))
+        ));
+        assert!(matches!(
+            doc.render_page(0, 72.0),
+            Err(crate::Error::PageNotFound(0))
+        ));
+        assert!(matches!(
+            doc.render_page(1, 0.0),
+            Err(crate::Error::Render(_))
+        ));
     }
 
     #[test]

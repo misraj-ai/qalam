@@ -74,4 +74,19 @@ inlined. `doc.heading_sizes()` reports what the heading inference assumed.
 For Markdown, convert the HTML with `turndown` or `pandoc` — Markdown cannot state text
 direction, so an Arabic table comes out mirrored.
 
+## Rendering and optional OCR
+
+```python
+doc.page(2).save_image("page-2.png", dpi=200)   # any page as a PNG, no extra needed
+```
+
+`pip install "qalam[ocr]"` adds `qalam.ocr`, which reads the `needs_ocr` pages with the small
+CPU model [ahmedsamirtarjama/arabic-ocr-cpu-mobile](https://huggingface.co/ahmedsamirtarjama/arabic-ocr-cpu-mobile):
+
+```python
+from qalam.ocr import ArabicOCR
+
+text = ArabicOCR().document(doc)   # extracted text, with OCR for doc.pages_needing_ocr
+```
+
 Built on a Rust core; the GIL is released during extraction and rendering.

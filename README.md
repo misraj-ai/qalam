@@ -308,10 +308,47 @@ For Markdown, run the HTML through `turndown`, `pandoc` or `html2text`. Markdown
 text direction, so an Arabic table — whose first column is the *rightmost* — comes out
 mirrored with no way to fix it. HTML → Markdown is easy; Markdown → correct RTL is not.
 
+### Rendering pages
+
+Any page can be drawn as a PNG, with no extra dependencies. The rasterizer is the pure-Rust
+[hayro](https://github.com/LaurenzV/hayro), which also handles CCITT and JBIG2 scans.
+
+```python
+png = doc.page(2).render(dpi=200)        # bytes
+doc.page(2).save_image("page-2.png")     # default 200 dpi
+png = doc.render_page(2, dpi=150)        # same thing, by page number
+```
+
+### OCR for pages that need it
+
+The base install never runs OCR. The optional `ocr` extra reads the pages qalam reports as
+`needs_ocr`, using [ahmedsamirtarjama/arabic-ocr-cpu-mobile](https://huggingface.co/ahmedsamirtarjama/arabic-ocr-cpu-mobile).
+That model is small (13 MB, ONNX), runs on a plain CPU, reads Arabic and English, and takes
+about a second per page. Its files are downloaded from Hugging Face the first time and cached.
+
+```sh
+pip install "qalam[ocr]"
+```
+
+```python
+from qalam.ocr import ArabicOCR
+
+ocr = ArabicOCR(threads=4)
+ocr.document(doc)          # extracted text, with OCR filling in doc.pages_needing_ocr
+ocr.pages(doc)             # {2: "...", 3: "..."}, only the pages needing OCR
+ocr.page(doc.page(2))      # one page, whatever its verdict
+ocr.image(png_bytes)       # any encoded image
+```
+
+OCR text is a model's reading of pixels and can be wrong in ways extraction never is. The
+model does no orientation correction and no layout analysis, so it reads multi-column pages
+and tables row by row across the columns. Use `ArabicOCR(model_dir=...)` to load the files
+from a local folder.
+
 ### Errors
 
 ```python
-qalam.QalamError      # a malformed PDF
+qalam.QalamError      # a malformed PDF, or a page that could not be rendered
 FileNotFoundError     # no such file
 PermissionError       # cannot read it
 IndexError            # no such page
@@ -363,6 +400,7 @@ qalam extract <file.pdf> [page|all]   # correct logical Arabic
 qalam blocks  <file.pdf> [page]       # typed blocks in reading order
 qalam html    <file.pdf> [out.html]  # render to a standalone HTML page
 qalam images  <file.pdf> [dir]        # list, or write images to a directory
+qalam render  <file.pdf> <page> [out.png]  # draw a page as a 200 dpi PNG
 qalam inspect <file.pdf>              # pages, geometry, fonts, recoverability
 ```
 
@@ -408,6 +446,7 @@ The pipeline is layered so each stage is independently testable, and modules map
   L7  images      /XObject extraction
       tables      ruled-line grids
       blocks      the unified ordered model
+      render      page → pixels (hayro), for OCR
 ```
 
 `PLAN.md` carries the design in full, plus a **findings log** (§10) recording what each real
@@ -417,7 +456,8 @@ document taught us — including several bugs that produced correct-looking, wro
 
 ## What it does not do
 
-- **OCR.** Scanned pages are *detected* and reported, not read.
+- **OCR in the core.** Scanned pages are *detected* and reported, never silently read. Reading
+  them is opt-in, through the separate `qalam[ocr]` Python extra.
 - **PDF creation or editing.**
 - **Pixel-perfect layout.** Ordered typed blocks, not a visual clone.
 - **Borderless tables.** Ruled tables only; alignment-inferred tables are a stretch goal.

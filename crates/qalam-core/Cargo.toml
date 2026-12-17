@@ -11,3 +11,10 @@ unicode-normalization = { workspace = true }
 unicode-bidi = { workspace = true }
 thiserror = { workspace = true }
 image = { workspace = true }
+hayro = { workspace = true, optional = true }
+
+[features]
+default = ["render"]
+# Page rasterization. Off, the crate still extracts everything; it just cannot
+# produce a picture of a page.
+render = ["dep:hayro"]

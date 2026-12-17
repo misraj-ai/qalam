@@ -4,9 +4,11 @@ version = "0.1.3"
 edition = "2021"
 
 [lib]
-# The Python module is imported as `qalam`, so the compiled library must carry
-# that name. `cdylib` is the dynamic-library form Python can `import`.
-name = "qalam"
+# The compiled extension is the private `qalam._qalam` module; the `qalam`
+# package in `python/` re-exports it, next to the pure-Python OCR layer. The
+# library must carry the extension's name. `cdylib` is the dynamic-library form
+# Python can `import`.
+name = "_qalam"
 crate-type = ["cdylib"]
 
 [dependencies]

@@ -61,8 +61,22 @@ fn to_py_err(err: qalam_core::Error) -> PyErr {
             _ => PyOSError::new_err(message),
         },
         qalam_core::Error::PageNotFound(_) => PyIndexError::new_err(message),
-        qalam_core::Error::Pdf(_) => QalamError::new_err(message),
+        qalam_core::Error::Pdf(_) | qalam_core::Error::Render(_) => QalamError::new_err(message),
     }
+}
+
+/// Draw a page as PNG bytes, without holding the GIL while rasterizing.
+fn render_png(
+    py: Python<'_>,
+    source: &std::sync::Arc<Vec<u8>>,
+    number: u32,
+    dpi: f32,
+) -> PyResult<Py<pyo3::types::PyBytes>> {
+    let source = source.clone();
+    let rendered = py
+        .detach(|| qalam_core::render_page(source, number, dpi))
+        .map_err(to_py_err)?;
+    Ok(pyo3::types::PyBytes::new(py, &rendered.png).unbind())
 }
 
 /// One line of extracted text, with its geometry and styling.
@@ -398,10 +412,28 @@ pub struct Page {
     blocks: Vec<Py<PyAny>>,
     images: Vec<Py<ImageBlock>>,
     tables: Vec<Py<TableBlock>>,
+    source: std::sync::Arc<Vec<u8>>,
 }
 
 #[pymethods]
 impl Page {
+    /// Draw this page as PNG bytes at `dpi` dots per inch.
+    ///
+    /// What a viewer would show, whatever is wrong with the text layer — so
+    /// this is the picture to hand an OCR engine for a `needs_ocr` page.
+    #[pyo3(signature = (dpi = 200.0))]
+    fn render(&self, py: Python<'_>, dpi: f32) -> PyResult<Py<pyo3::types::PyBytes>> {
+        render_png(py, &self.source, self.number, dpi)
+    }
+
+    /// Draw this page and write it to `path` as a PNG.
+    #[pyo3(signature = (path, dpi = 200.0))]
+    fn save_image(&self, py: Python<'_>, path: std::path::PathBuf, dpi: f32) -> PyResult<()> {
+        let png = render_png(py, &self.source, self.number, dpi)?;
+        std::fs::write(&path, png.as_bytes(py))
+            .map_err(|e| pyo3::exceptions::PyOSError::new_err(e.to_string()))
+    }
+
     /// The page's lines, in reading order — columns already resolved.
     #[getter]
     fn lines(&self, py: Python<'_>) -> Vec<Py<Line>> {
@@ -492,10 +524,11 @@ impl Document {
             .detach(|| qalam_core::Document::open(&path))
             .map_err(to_py_err)?;
 
+        let source = doc.source_bytes();
         let pages = doc
             .pages()
             .iter()
-            .map(|page| Py::new(py, to_py_page(py, page)?))
+            .map(|page| Py::new(py, to_py_page(py, page, source.clone())?))
             .collect::<PyResult<Vec<_>>>()?;
 
         Ok(Self {
@@ -553,6 +586,19 @@ impl Document {
         Ok(py.detach(|| qalam_core::to_json(&self.document)))
     }
 
+    /// Draw page `number` (1-based) as PNG bytes at `dpi` dots per inch.
+    ///
+    /// Raises `IndexError` if there is no such page.
+    #[pyo3(signature = (number, dpi = 200.0))]
+    fn render_page(
+        &self,
+        py: Python<'_>,
+        number: u32,
+        dpi: f32,
+    ) -> PyResult<Py<pyo3::types::PyBytes>> {
+        render_png(py, &self.document.source_bytes(), number, dpi)
+    }
+
     /// Every page, in document order.
     #[getter]
     fn pages(&self, py: Python<'_>) -> Vec<Py<Page>> {
@@ -592,7 +638,11 @@ impl Document {
 }
 
 /// Convert a core page into its Python-facing form.
-fn to_py_page(py: Python<'_>, page: &qalam_core::Page) -> PyResult<Page> {
+fn to_py_page(
+    py: Python<'_>,
+    page: &qalam_core::Page,
+    source: std::sync::Arc<Vec<u8>>,
+) -> PyResult<Page> {
     let lines = page
         .lines
         .iter()
@@ -654,6 +704,7 @@ fn to_py_page(py: Python<'_>, page: &qalam_core::Page) -> PyResult<Page> {
         blocks,
         images,
         tables,
+        source,
     })
 }
 
@@ -760,12 +811,12 @@ fn extract_text(py: Python<'_>, path: std::path::PathBuf) -> PyResult<String> {
         .map_err(to_py_err)
 }
 
-/// The `qalam` module.
+/// The `qalam._qalam` extension module, re-exported by the `qalam` package.
 ///
 /// The function's name is the module name Python imports, and must match the
 /// `[lib] name` in `Cargo.toml`.
 #[pymodule]
-fn qalam(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn _qalam(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__doc__", "Arabic PDF text extraction without OCR.")?;
     m.add("QalamError", m.py().get_type::<QalamError>())?;
     m.add_class::<Document>()?;

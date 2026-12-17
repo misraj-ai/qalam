@@ -10,6 +10,7 @@
 //! qalam images  <file.pdf> [dir]    # L7 output: write embedded images to disk
 //! qalam blocks  <file.pdf> [page]   # the structured model: typed blocks in order
 //! qalam html    <file.pdf> [out]    # render to a standalone HTML page
+//! qalam render  <file.pdf> <page> [out.png]  # draw a page as a PNG
 //! ```
 
 use std::process::ExitCode;
@@ -46,6 +47,13 @@ fn main() -> ExitCode {
         [cmd, path, out] if cmd == "html" => html(path, Some(out)),
         [cmd, path] if cmd == "images" => images(path, None),
         [cmd, path, dir] if cmd == "images" => images(path, Some(dir)),
+        [cmd, path, page] | [cmd, path, page, _] if cmd == "render" => match page.parse() {
+            Ok(n) => render(path, n, args.get(3).map(String::as_str)),
+            Err(_) => {
+                eprintln!("error: `{page}` is not a page number");
+                return ExitCode::FAILURE;
+            }
+        },
         [cmd, path, page] if cmd == "extract" => match page.parse() {
             Ok(n) => extract::extract(path, Some(n)),
             // `all` extracts the whole document, which is what a user of the
@@ -97,8 +105,23 @@ fn usage() {
          \x20 qalam extract <file.pdf> [page]   correct logical Arabic (L3; page or `all`)\n\
          \x20 qalam images <file.pdf> [dir]     write embedded images to a directory (L7)\n\
          \x20 qalam blocks <file.pdf> [page]    typed blocks in reading order\n\
-         \x20 qalam html <file.pdf> [out.html]  render to a standalone HTML page"
+         \x20 qalam html <file.pdf> [out.html]  render to a standalone HTML page\n\
+         \x20 qalam render <file.pdf> <page> [out.png]  draw a page as a 200 dpi PNG"
     );
+}
+
+/// Draw one page to a PNG, e.g. to hand a `needs_ocr` page to an OCR engine.
+fn render(path: &str, page: u32, out: Option<&str>) -> qalam_core::Result<()> {
+    let doc = qalam_core::Document::open(path)?;
+    let rendered = doc.render_page(page, qalam_core::DEFAULT_DPI)?;
+
+    let out = out.map_or_else(|| format!("page-{page}.png"), str::to_string);
+    std::fs::write(&out, &rendered.png).map_err(|source| qalam_core::Error::Io {
+        path: out.clone().into(),
+        source,
+    })?;
+    println!("{out}: {}x{}px", rendered.width, rendered.height);
+    Ok(())
 }
 
 /// Print what L0 can see: page geometry plus a per-font recoverability hint.

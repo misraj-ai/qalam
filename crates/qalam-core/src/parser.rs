@@ -62,6 +62,12 @@ impl Pdf {
         Ok(Self { doc })
     }
 
+    /// Parse a PDF already held in memory.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let doc = Document::load_mem(bytes)?;
+        Ok(Self { doc })
+    }
+
     /// Number of pages in the document.
     pub fn page_count(&self) -> usize {
         self.doc.get_pages().len()

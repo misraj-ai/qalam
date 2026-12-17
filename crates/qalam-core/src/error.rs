@@ -46,6 +46,11 @@ pub enum Error {
     /// A tuple variant: `{0}` in the message is the first (only) field.
     #[error("page {0} does not exist in this document")]
     PageNotFound(u32),
+
+    /// The rasterizer could not draw a page: it rejected the file, or the
+    /// requested resolution was unusable.
+    #[error("could not render page: {0}")]
+    Render(String),
 }
 
 /// Crate-local alias so signatures read `Result<Pdf>` instead of

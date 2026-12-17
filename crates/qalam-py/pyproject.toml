@@ -17,8 +17,22 @@ classifiers = [
 # Filled in from Cargo.toml by maturin.
 dynamic = ["version"]
 
+[project.optional-dependencies]
+# OCR for the pages qalam reports as `needs_ocr`, with the small CPU model
+# ahmedsamirtarjama/arabic-ocr-cpu-mobile. Kept out of the base install, which
+# has no dependencies at all.
+ocr = [
+    "onnxruntime",
+    "opencv-python-headless",
+    "numpy",
+    "pyclipper",
+    "python-bidi",
+    "huggingface_hub",
+]
+
 [tool.maturin]
-# The crate builds a single native module named `qalam`; there is no
-# pure-Python source tree to merge with it.
-module-name = "qalam"
+# The native extension lands at `qalam._qalam`, inside the pure-Python `qalam`
+# package under `python/`, which re-exports it.
+python-source = "python"
+module-name = "qalam._qalam"
 features = ["pyo3/extension-module"]

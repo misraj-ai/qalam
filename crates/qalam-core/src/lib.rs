@@ -23,6 +23,7 @@
 //! | L4 | [`detect`]   | recoverability scoring: `ok` vs `needs_ocr` |
 //! | L6 | [`layout`]   | recursive XY-cut: columns and reading order (RTL) |
 //! | L7 | [`images`]   | `/XObject` image extraction: passthrough or PNG |
+//! | — | `render` | page → pixels, for OCR (`render` feature) |
 //!
 //! Alongside the text, L1 records the *styling* each glyph was painted with —
 //! fill colour, font, effective size, render mode — as a [`Style`]. Nothing in
@@ -60,6 +61,8 @@ pub mod images;
 pub mod json;
 pub mod layout;
 pub mod parser;
+#[cfg(feature = "render")]
+pub mod render;
 pub mod structure;
 pub mod tables;
 pub mod truetype;
@@ -84,6 +87,8 @@ pub use html::{to_html, Headings, HtmlOptions};
 pub use images::{ExtractedImage, Image, ImageFormat, PlacedImage};
 pub use json::to_json;
 pub use parser::Pdf;
+#[cfg(feature = "render")]
+pub use render::{render_page, RenderedPage, DEFAULT_DPI};
 pub use structure::{ReadingOrder, StructRun};
 pub use tables::{Cell, Grid, Table};
 pub use types::{
